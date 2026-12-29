@@ -1,6 +1,5 @@
 import AppKit
 import Observation
-import Security
 import StereoCore
 
 enum Section: Hashable {
@@ -36,23 +35,23 @@ final class Library {
     private(set) var overrides: [String: MediaFormat] = [:]
     private(set) var missing: Set<UUID> = []
     private(set) var link: URL?
+    private(set) var secureLink: URL?
     private(set) var starting = false
     private(set) var progress: Int?
     private(set) var addresses = Connection.addresses()
     var selectedAddress = "" {
         didSet {
-            if oldValue != selectedAddress { identity = nil; profile = nil }
+            if oldValue != selectedAddress { identity = nil }
         }
     }
-    var profile: (url: URL, fingerprint: String)?
-    var identity: sec_identity_t?
+    var identity: SharingIdentity?
     var section: Section = .all
     var query = ""
     var problem: String?
     var showNetwork = false
     var editing: MediaItem?
 
-    @ObservationIgnored private let server = MediaServer()
+    @ObservationIgnored private let server = SharingService()
     @ObservationIgnored private let defaults: UserDefaults
     @ObservationIgnored private var scan: Task<Void, Never>?
     @ObservationIgnored private var session = UUID()
@@ -178,7 +177,7 @@ final class Library {
         guard !active, !items.isEmpty else { return }
         checkNetwork()
         guard !selectedAddress.isEmpty else {
-            problem = "Join a private Wi-Fi or Ethernet network first."
+            problem = "Connect this Mac to the same private Wi-Fi as your headset."
             return
         }
         guard let web = Bundle.main.url(forResource: "Web", withExtension: nil)
@@ -190,17 +189,30 @@ final class Library {
         session = token
         starting = true
         do {
-            let newLink = try await server.start(address: selectedAddress, port: 8787, identity: identity,
-                                                 webRoot: web.resolvingSymlinksInPath(), items: items,
-                                                 catalog: Catalog.encode(items, overrides: overrides))
+            let address = selectedAddress
+            let credentials: SharingIdentity
+            if let identity {
+                credentials = identity
+            } else {
+                let password = UUID().uuidString
+                let local = try await LocalCertificate.create(address: address, password: password)
+                guard session == token else { return }
+                credentials = try SharingIdentity(data: local.identity, password: password,
+                                                  certificate: local.certificate, automatic: true)
+                identity = credentials
+            }
+            let links = try await server.start(address: address, identity: credentials.tls,
+                                               webRoot: web.resolvingSymlinksInPath(), items: items,
+                                               catalog: Catalog.encode(items, overrides: overrides))
             guard session == token else { return }
-            link = newLink
+            secureLink = links.https
+            link = links.http
             activity = ProcessInfo.processInfo.beginActivity(
                 options: [.idleSystemSleepDisabled], reason: "Streaming local media to a headset")
             refreshCatalog()
         } catch {
             guard session == token else { return }
-            problem = "Couldn’t share on \(selectedAddress) port 8787. \(error.localizedDescription)"
+            problem = "Couldn’t share on \(selectedAddress). \(error.localizedDescription)"
         }
         starting = false
     }
@@ -209,6 +221,7 @@ final class Library {
         session = UUID()
         server.stop()
         link = nil
+        secureLink = nil
         starting = false
         if let activity { ProcessInfo.processInfo.endActivity(activity) }
         activity = nil

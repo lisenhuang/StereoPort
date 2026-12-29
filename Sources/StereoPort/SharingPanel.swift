@@ -16,12 +16,12 @@ struct SharingPanel: View {
                 VStack(alignment: .leading, spacing: 9) {
                     HStack(spacing: 8) {
                         Circle().fill(Color.sea).frame(width: 8, height: 8)
-                        Text("Sharing on local network").font(.system(size: 18, weight: .semibold))
+                        Text("Sharing on Wi-Fi").font(.system(size: 18, weight: .semibold))
                     }
-                    Text("Scan the code or open the link on a headset on this network.")
+                    Text("Scan on the same Wi-Fi, then open HTTPS for VR.")
                         .foregroundStyle(.white.opacity(0.78)).fixedSize(horizontal: false, vertical: true)
                     HStack(spacing: 9) {
-                        Text("\(link.scheme ?? "http")://\(link.host() ?? ""):8787/…")
+                        Text("http://\(library.selectedAddress)/…")
                             .font(.system(size: 12, design: .monospaced)).foregroundStyle(Color.sea)
                             .lineLimit(1).truncationMode(.middle)
                         Button {
@@ -37,6 +37,10 @@ struct SharingPanel: View {
                         ShareLink(item: link) { Image(systemName: "square.and.arrow.up").frame(width: 26, height: 28) }
                             .buttonStyle(.plain).help("Share link").accessibilityLabel("Share link")
                     }
+                    Button { library.showNetwork = true } label: {
+                        Label("Check HTTPS certificate", systemImage: "lock.shield")
+                            .font(.system(size: 12, weight: .medium)).foregroundStyle(Color.sea)
+                    }.buttonStyle(.plain)
                 }
                 Spacer(minLength: 0)
                 Button(action: library.stop) {
@@ -52,9 +56,7 @@ struct SharingPanel: View {
                     Text("Anyone on this network with the link can view all listed folders.")
                         .fixedSize(horizontal: false, vertical: true).foregroundStyle(.white.opacity(0.78))
                     Button { library.showNetwork = true } label: {
-                        Label(library.identity == nil ? "HTTP · Unencrypted · Set up HTTPS for VR" :
-                                "HTTPS · Check connection settings", systemImage: library.identity == nil ?
-                              "lock.open" : "lock")
+                        Label("HTTP is unencrypted · HTTPS available for VR", systemImage: "lock.open")
                         .font(.system(size: 12)).foregroundStyle(Color.sea)
                     }.buttonStyle(.plain)
                 }

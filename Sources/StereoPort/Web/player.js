@@ -1,4 +1,5 @@
 import { Renderer, eyeAspect, eyeCrop, fit } from './xr.js'
+import { certificateHelp, httpsLink } from './handoff.js'
 
 const icons = {
   back: '<path d="m14 5-7 7 7 7"/>',
@@ -72,7 +73,9 @@ function markup(video) {
     </section>
     <section class="sp-help" aria-label="Headset playback" hidden>
       <div class="sp-heading"><h3>Headset playback</h3>${button('close', 'Close help')}</div>
-      <p></p>
+      <p id="sp-vr-help"></p>
+      <a class="https-link" aria-describedby="sp-vr-help" hidden>Open HTTPS</a>
+      <small>Pair view shows both eyes side by side without head tracking.</small>
       <button type="button" data-action="fallback">${icon('pair')} Use Pair view</button>
     </section>
     <div class="sp-bottom">
@@ -94,7 +97,7 @@ function markup(video) {
     </div>`
 }
 
-export function openPlayer(item, { onClose, onProgress } = {}) {
+export function openPlayer(item, { onClose, onProgress, fromHTTP = false } = {}) {
   const video = item.kind === 'video'
   const dialog = document.createElement('dialog')
   dialog.className = 'sp-player'
@@ -112,6 +115,7 @@ export function openPlayer(item, { onClose, onProgress } = {}) {
   const field = key => $(`[name="${key}"]`)
   const stage = $('.sp-stage'), frame = $('.sp-frame'), media = frame.firstElementChild
   const settings = $('.sp-settings'), help = $('.sp-help'), tools = $('.sp-tools')
+  const upgrade = $('.https-link')
   const canvas = $('.sp-gl'), pairs = $('.sp-pair'), notice = $('.sp-notice')
   const loading = $('.sp-loading'), seek = field('seek')
   let format = { ...item.format }
@@ -119,6 +123,7 @@ export function openPlayer(item, { onClose, onProgress } = {}) {
   let yaw = 0, pitch = 0, zoom = 1, aspect = 1, width = 0, height = 0
   let drag, autoHide, messageTimer, animation, frameRequest, renderer, session, entering = false
   let moved = false, waking = false
+  let promptVR = fromHTTP
   const panoramic = () => format.projection !== 'flat' && !degraded
   const flatMono = () => format.projection === 'flat' && format.layout === 'mono'
   const nativeControls = () => video && flatMono() && !pair && field('native').checked
@@ -256,26 +261,40 @@ export function openPlayer(item, { onClose, onProgress } = {}) {
   }
 
   function xrHelp(text) {
-    help.querySelector('p').textContent = text + ' Pair view shows both eyes side by side without head tracking.'
+    help.querySelector('p').textContent = text
     panel(help)
+  }
+
+  function updateUpgradeLink() {
+    upgrade.href = httpsLink(location.href, item.id, video ? media.currentTime : 0)
   }
 
   async function enterVR() {
     if (entering || session || failed || !ready) return
+    if (location.protocol === 'http:') {
+      updateUpgradeLink()
+      upgrade.hidden = false
+      xrHelp('Immersive VR needs HTTPS. ' + certificateHelp)
+      return
+    }
+    if (promptVR) notice.hidden = true
     if (!window.isSecureContext) {
-      xrHelp('Immersive mode needs a trusted HTTPS connection. Enable HTTPS on the Mac and open the secure link in your headset browser.')
+      xrHelp('The browser does not trust this connection for WebXR. Use the trusted profile in StereoPort’s Connection settings on your Mac, then reopen the HTTPS page.')
       return
     }
     if (!navigator.xr || !window.XRWebGLLayer) {
-      xrHelp('Open this page in a headset browser with immersive WebXR enabled.')
+      xrHelp('Use a headset browser with immersive WebXR enabled. If you saw a certificate warning, use the trusted profile in StereoPort’s Connection settings on your Mac.')
       return
     }
     panel()
+    const startVideo = promptVR && video && media.paused
     try {
       entering = true
       action('vr').disabled = true
       renderer ??= new Renderer(canvas, media)
-      const active = await navigator.xr.requestSession('immersive-vr')
+      const request = navigator.xr.requestSession('immersive-vr')
+      if (startVideo) media.play().catch(() => {}) // Select inside VR if autoplay is restricted.
+      const active = await request
       if (closed) return void active.end().catch(() => {})
       session = active
       active.addEventListener('end', () => {
@@ -289,10 +308,12 @@ export function openPlayer(item, { onClose, onProgress } = {}) {
         active.end().catch(() => {})
         if (!closed) message('VR playback stopped. Check the file format and headset support.')
       })
+      promptVR = false
     } catch (error) {
       console.warn(error)
+      if (startVideo) media.pause()
       session?.end().catch(() => {})
-      if (!closed) xrHelp('Could not start immersive mode. Check your headset, WebXR permission and WebGL 2 support.')
+      if (!closed) xrHelp('Check headset support, WebXR permission and WebGL 2. If you saw a certificate warning, use the trusted profile in StereoPort’s Connection settings on your Mac.')
     } finally {
       entering = false
       action('vr').disabled = !ready || failed
@@ -332,7 +353,8 @@ export function openPlayer(item, { onClose, onProgress } = {}) {
     loading.hidden = true
     updateView()
     reveal()
-    if (panoramic()) message('Drag to look around. Use Recenter to reset your view.')
+    if (promptVR) message('Tap Enter VR to start immersive viewing.', 0)
+    else if (panoramic()) message('Drag to look around. Use Recenter to reset your view.')
   }
 
   function togglePlay() {
@@ -364,6 +386,7 @@ export function openPlayer(item, { onClose, onProgress } = {}) {
 
   const observer = new ResizeObserver(resize)
   observer.observe(stage)
+  if (location.protocol === 'http:') listen(upgrade, 'click', updateUpgradeLink)
   listen(dialog, 'cancel', event => {
     event.preventDefault()
     if (settings.hidden && help.hidden) close()
@@ -458,7 +481,7 @@ export function openPlayer(item, { onClose, onProgress } = {}) {
   })
   if (video) {
     listen(media, 'loadedmetadata', () => {
-      if (item.resume > 0 && item.resume < media.duration - 2) media.currentTime = item.resume
+      if (item.resume > 0 && item.resume < media.duration) media.currentTime = item.resume
       elapsed()
     })
     listen(media, 'loadeddata', loaded)
@@ -492,6 +515,6 @@ export function openPlayer(item, { onClose, onProgress } = {}) {
   } else listen(media, 'load', loaded)
   updateView()
   media.src = item.url
-  if (video) togglePlay()
+  if (video && !fromHTTP) togglePlay()
   return close
 }

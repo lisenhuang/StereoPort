@@ -19,13 +19,13 @@ This builds an ad hoc signed app for your Mac. You can also open `Package.swift`
 
 ## Connect your headset
 
-1. Connect the Mac and headset to the same private network. Allow local network access and incoming connections for StereoPort if macOS asks.
+1. Connect the Mac and headset to the same private Wi-Fi. Allow local network access and incoming connections for StereoPort if macOS asks.
 2. Select **Add folder** or drop folders into the window. The app scans subfolders and generates thumbnails. Select a thumbnail to correct its format or swap eyes.
-3. For head-tracked, per-eye playback, [enable HTTPS](#immersive-3d-on-apple-vision-pro) first. For regular browsing and previews, you can start with HTTP on a trusted network.
-4. Select **Start sharing**. Scan the QR code with a compatible device, or use **Copy link** or the share button to open the full link in Safari on Apple Vision Pro. The QR code expands when you click it.
+3. Select **Start sharing**. StereoPort starts HTTP on port 80 and HTTPS on port 443 together. It uses the Mac’s Wi-Fi IP and creates a temporary certificate automatically unless you have supplied one.
+4. Scan the QR code or use **Copy link** to open the full HTTP address on the headset. Keep the random session path after the IP. To use immersive playback, choose **Open HTTPS** and follow the [certificate guidance](#immersive-3d-on-apple-vision-pro). The Mac also offers a direct HTTPS link under **Check HTTPS certificate**.
 5. Keep the window open. **Stop sharing** ends the session. Starting again creates a new link.
 
-![The Mac app showing folder counts, a session QR code, sharing controls and detected media formats](Documentation/mac.png)
+![The Mac app showing a Wi-Fi session QR code, certificate controls and detected media formats](Documentation/mac.png)
 
 The sidebar and search field filter what you see on the Mac. **All listed folders are shared**, including their subfolders. Control-click a folder to remove it from the library. Adding or removing a folder stops sharing. Rescan with **⌘R** to pick up file changes. While sharing, a rescan updates the live catalog. The headset refreshes it every 30 seconds while browsing, or when you select the connection indicator.
 
@@ -33,13 +33,13 @@ The sidebar and search field filter what you see on the Mac. **All listed folder
 
 Search titles and folders, filter by media type or format, and use the heart to save a favorite. The player remembers where you stopped. Favorites and playback positions stay in the browser for that Mac address, port and protocol.
 
-![Flat side-by-side video displayed as one eye, with playback, Pair and Enter VR controls](Documentation/player.jpg)
+![The HTTP player offering to reopen the same video over HTTPS for immersive playback](Documentation/player.jpg)
 
 | Control | What it does |
 | --- | --- |
 | **View** | Change projection, packing, eye order or half-resolution settings for this viewing session. |
 | **Pair** | Preview both eyes side by side in the browser window. There is no head tracking in this mode. |
-| **Enter VR** | Start an immersive WebXR session. Each eye receives its corresponding view. Flat media appears on a virtual screen, while VR180 and 360° media surround you. |
+| **Enter VR** | On HTTP, choose **Open HTTPS** to bring the current file and playback position with you. Tap **Enter VR** on the HTTPS page to request immersive WebXR. Each eye receives its corresponding view. |
 | **Drag / Recenter** | Look around a panorama in the browser and reset its direction. Use the scroll wheel to zoom. |
 | **Select in VR** | Select once to play or pause, twice to return from video, or once to return from a photo. A controller squeeze recenters the view where supported. |
 
@@ -47,18 +47,23 @@ Search titles and folders, filter by media type or format, and use the heart to 
 
 Safari on visionOS 2 and later supports [immersive WebXR](https://webkit.org/blog/15443/news-from-wwdc24-webkit-in-safari-18-beta/#webxr). A headset connecting to another device needs a [secure context](https://developer.mozilla.org/en-US/docs/Web/API/WebXR_Device_API/Startup_and_shutdown), WebGL 2 and permission to enter VR. A plain HTTP link on your LAN supports the library, the normal player, panoramic previews and Pair view.
 
-If you already have an HTTPS server identity for the selected **IP address** from an issuer your headset trusts, import its password-protected `.p12` or `.pfx` in **Connection settings**. RSA identities are recommended. For PEM files, use `Scripts/make-identity.sh certificate.pem key.pem output.p12 [chain.pem]`.
+1. Choose **Open HTTPS** in the HTTP library or the player. The HTTPS address uses the same Wi-Fi IP and random session path.
+2. If a certificate warning appears, open **Check HTTPS certificate** on your Mac. Compare the IP and the website certificate’s SHA-256 fingerprint. Only if both match, choose **Proceed anyway** if the browser offers it. Some browsers put this under **Advanced**. If you cannot verify the certificate, use a trusted identity instead.
+3. Tap **Enter VR** on the HTTPS page. A browser can still block WebXR after a certificate warning. If that happens, use the public profile below or an identity your headset already trusts.
 
-### Create a local identity
+### Optional certificate trust and reuse
 
-Use this optional path only on a headset you manage. Trusting a root certificate affects the whole device. StereoPort never installs profiles or changes trust settings for you.
+The default certificate stays in memory while the app is running on the same Wi-Fi address. To reuse a certificate after quitting, stop sharing and open **Connection settings**. Select **Change certificate** if shown, then **Create local identity**. Set a strong password and save the encrypted `.p12` on the Mac. **Keep that file and password private.** Import it again before sharing on subsequent launches.
 
-1. Stop sharing, open **Connection settings**, select the Mac’s private address and choose **Create local identity**. Set a strong password and save the encrypted `.p12` on your Mac. **Keep that file and its password private.**
-2. Choose **Share public profile** and transfer the generated `.mobileconfig` directly to your headset, for example via AirDrop. This profile contains a single public root certificate. Check that the certificate’s SHA-256 fingerprint matches the one shown on the Mac before trusting it.
-3. Install the profile on Vision Pro. Follow [Apple’s certificate trust instructions](https://support.apple.com/en-us/102390) under **Settings › General › About › Certificate Trust Settings**. Only enable the verified StereoPort certificate.
-4. Start sharing and open the new HTTPS link. Confirm that Safari accepts it without a certificate warning. Open your media and choose **Enter VR**.
+If you already have a trusted server identity for this **IP address**, import its password-protected `.p12` or `.pfx` instead. For PEM files, use `Scripts/make-identity.sh certificate.pem key.pem output.p12 [chain.pem]`.
 
-The built-in issuer signs one 90-day server certificate and its private signing key is deleted. After quitting the app, import the saved `.p12` again to enable HTTPS. If the Mac’s address changes or the certificate expires, remove the old profile and create a new identity. Remove the profile when you no longer use it. Other headsets may have different trust requirements.
+For a certificate created by StereoPort, **Share public profile** is available on the Mac immediately after generation. Only install a root on a headset you manage. Trusting it affects the entire device. StereoPort never installs profiles or changes trust settings automatically.
+
+1. Transfer the public `.mobileconfig` directly to your headset, for example via AirDrop. Verify the **root** fingerprint displayed alongside the share button. It differs from the **website** fingerprint above.
+2. Install the verified profile on Vision Pro and follow [Apple’s certificate trust instructions](https://support.apple.com/en-us/102390) under **Settings › General › About › Certificate Trust Settings**.
+3. Reopen the HTTPS link and confirm Safari accepts it without a warning. Remove the profile when you no longer need it or change certificates.
+
+The local issuer signs one 90-day server certificate, then the app deletes its private signing key. A new Wi-Fi address or expired certificate requires a new identity.
 
 ## Media detection
 
@@ -77,7 +82,8 @@ The scanner recognizes MP4, M4V, MOV, WebM, JPEG, PNG, GIF, HEIC, HEIF, WebP and
 
 ## Privacy and troubleshooting
 
-- The server listens on the selected private IPv4 address on TCP port 8787. Anyone who can reach the server and has the session link can read the shared originals and their embedded metadata. HTTP is unencrypted. Use a trusted network and keep the link private.
+- The app uses TCP ports **80** and **443**. To use these ports without administrator privileges, macOS opens wildcard listeners. StereoPort rejects requests addressed to any IP other than the selected private Wi-Fi IPv4 address. Both ports must be available.
+- Anyone who can reach the server and has the session link can read the shared originals and their embedded metadata. HTTP is unencrypted and exposes the session path. Use trusted Wi-Fi, keep the link private and share the HTTPS link directly for sensitive media.
 - The catalog contains display titles, folder names, format details and opaque IDs. File paths stay on the Mac. Thumbnails and scan metadata are cached in `~/Library/Caches/com.stereoport.mac/Previews`. Removing a folder does not erase its disk cache.
 - If the page cannot connect, check the selected address, macOS firewall, guest-network isolation and whether the Mac is awake. Reopen the full current link, including its random path.
 - If you see two pictures in one view, check **View › 3D layout**. If depth looks inverted, enable **Swap eyes**. Change the format on the Mac to keep the correction.
@@ -91,4 +97,4 @@ node --test Tests/Web/*.test.mjs
 
 The Swift tests cover detection, scanning, access checks, range streaming, certificate creation and trust. The JavaScript tests use Node.js 22.7 or newer and include a simulated WebXR frame with separate eye viewports.
 
-The screenshots show a local test library using [Unsplash photography](https://unsplash.com/license) and short test clips made from stills. Its loopback QR code has expired. Browser playback and HTTPS were tested on a Mac. Physical headset playback and profile installation on visionOS remain unverified.
+The screenshots show a local test library using [Unsplash photography](https://unsplash.com/license) and short test clips made from stills. The pictured Wi-Fi session has ended. HTTP, HTTPS, certificate verification and playback handoff were tested on a Mac. Physical headset playback and profile installation on visionOS remain unverified.

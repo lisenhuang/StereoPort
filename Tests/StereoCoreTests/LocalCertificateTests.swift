@@ -1,3 +1,4 @@
+import CryptoKit
 import Foundation
 import Security
 import Testing
@@ -29,6 +30,12 @@ import Testing
     var certificate: SecCertificate?
     try #require(SecIdentityCopyCertificate(identity, &certificate) == errSecSuccess)
     let leaf = try #require(certificate)
+    let fingerprint = try Connection.serverFingerprint(imported)
+    let expected = SHA256.hash(data: SecCertificateCopyData(leaf) as Data)
+        .map { String(format: "%02X", $0) }.joined(separator: ":")
+    #expect(fingerprint == expected)
+    let profile = try HeadsetProfile(certificate: pair.certificate)
+    #expect(fingerprint != profile.fingerprint)
 
     // These anchors are local to this SecTrust object. Never update system trust.
     func trusted(_ host: String, days: Int, anchor: SecCertificate) throws -> Bool {

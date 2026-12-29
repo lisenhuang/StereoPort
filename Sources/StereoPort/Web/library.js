@@ -1,4 +1,5 @@
 import { openPlayer } from './player.js'
+import { certificateHelp, httpsLink, readHandoff } from './handoff.js'
 
 const $ = selector => document.querySelector(selector)
 const icons = {
@@ -24,6 +25,14 @@ function icon(key) {
   return svg
 }
 document.querySelectorAll('[data-icon]').forEach(el => el.append(icon(el.dataset.icon)))
+
+const upgrade = httpsLink(location.href)
+if (upgrade) {
+  $('#vr-instructions').textContent = certificateHelp
+  $('#vr-offer a').href = upgrade
+  $('#vr-offer').hidden = false
+}
+let handoff = readHandoff(location.href)
 
 function el(tag, cls, text) {
   const node = document.createElement(tag)
@@ -65,12 +74,13 @@ function heart(button, item) {
     if (other) heart(other, item)
   }
 }
-function open(item) {
+function open(item, transfer) {
   const p = pref(item)
   const trigger = document.activeElement
   state.playing = true
   let lastSave = 0
-  openPlayer({ ...item, resume: p.resume }, {
+  openPlayer({ ...item, resume: transfer?.seconds ?? p.resume }, {
+    fromHTTP: Boolean(transfer),
     onProgress(seconds, duration) {
       p.resume = seconds > 2 && seconds < duration - 2 ? seconds : 0
       p.time = Date.now()
@@ -240,6 +250,19 @@ async function refresh(force = false) {
     $('#status').classList.add('online')
     $('#status span').textContent = 'Mac connected'
     $('#status').title = 'Refresh from Mac'
+    if (handoff) {
+      const transfer = handoff
+      handoff = null
+      const url = new URL(location.href)
+      url.hash = ''
+      try { history.replaceState(history.state, '', url.href) } catch {}
+      const item = state.items.find(candidate => candidate.id === transfer.id)
+      if (item) open(item, transfer)
+      else {
+        $('#notice').hidden = false
+        $('#notice').textContent = 'That file is no longer shared. Choose another from the library.'
+      }
+    }
   } catch {
     $('#status').classList.remove('online')
     $('#status span').textContent = 'Reconnect'

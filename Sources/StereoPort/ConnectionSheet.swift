@@ -19,34 +19,44 @@ struct ConnectionSheet: View {
                 Label("Stop sharing to change these settings.", systemImage: "info.circle")
             }
             if library.addresses.isEmpty {
-                Text("Connect to a private Wi-Fi or Ethernet network.").foregroundStyle(.orange)
+                Text("Connect to a private Wi-Fi network.").foregroundStyle(.orange)
             } else {
-                Picker("Local address", selection: $library.selectedAddress) {
+                Picker("Wi-Fi address", selection: $library.selectedAddress) {
                     ForEach(library.addresses, id: \.self) { Text($0).tag($0) }
                 }.disabled(library.active || working)
             }
             Divider()
             Text("HTTPS for immersive VR").font(.headline)
-            if library.identity != nil {
+            if let identity = library.identity {
                 HStack {
-                    Label("HTTPS enabled", systemImage: "lock.fill").foregroundStyle(Color.sea)
+                    Label(identity.automatic ? "Temporary certificate" : "Custom certificate",
+                          systemImage: "lock.fill").foregroundStyle(Color.sea)
                     Spacer()
-                    Button("Disable HTTPS") { library.identity = nil; library.profile = nil }
-                        .disabled(library.active)
+                    if let link = library.secureLink {
+                        ShareLink(item: link) { Label("Share HTTPS link", systemImage: "square.and.arrow.up") }
+                    } else {
+                        Button("Change certificate") { library.identity = nil }.disabled(library.active)
+                    }
                 }
-                if let profile = library.profile {
-                    Text("Send the public profile to your headset via AirDrop. Verify the certificate fingerprint before installing. Trusting a root affects the whole device.")
+                Text("Check the website certificate’s SHA-256 fingerprint against this value before choosing “Proceed anyway” in your headset browser.")
+                Text(identity.fingerprint).font(.system(size: 11, design: .monospaced))
+                    .textSelection(.enabled).foregroundStyle(Color.sea)
+                if let profile = identity.profile {
+                    Divider()
+                    Text("If your headset requires full trust").font(.headline)
+                    Text("Share the public profile with your headset. Before installing, verify the root certificate’s SHA-256 fingerprint below. Trust affects the whole device.")
                     Text(profile.fingerprint).font(.system(size: 11, design: .monospaced))
                         .textSelection(.enabled).foregroundStyle(.secondary)
                     ShareLink(item: profile.url) { Label("Share public profile", systemImage: "square.and.arrow.up") }
                     Text("On Vision Pro, enable the certificate under Settings › General › About › Certificate Trust Settings. Remove the profile when you stop using it.")
-                    Text("Keep the .p12 file private. Import it again after restarting StereoPort.")
+                    Text(identity.automatic ? "This certificate changes when the app restarts or the Wi-Fi address changes." :
+                          "Keep the .p12 file private. Import it again after restarting StereoPort.")
                         .foregroundStyle(.secondary)
                 } else {
                     Text("Make sure the headset trusts the certificate for this address. Reimport the identity after restarting StereoPort.")
                 }
             } else {
-                Text("Immersive WebXR requires a trusted certificate for the selected address. Standard playback and Pair previews can use unencrypted HTTP on a trusted network.")
+                Text("Start sharing to create a temporary certificate automatically. To reuse a certificate after quitting StereoPort, import or save a password-protected identity below.")
                     .foregroundStyle(.secondary)
                 VStack(alignment: .leading, spacing: 14) {
                     Picker("Certificate source", selection: $generate) {
@@ -67,7 +77,7 @@ struct ConnectionSheet: View {
                         if let file {
                             HStack {
                                 SecureField("Certificate password", text: $password)
-                                Button("Enable HTTPS") { load(file) }
+                            Button("Import") { load(file) }
                             }
                         }
                     }
@@ -102,7 +112,7 @@ struct ConnectionSheet: View {
 
     private func load(_ url: URL) {
         do {
-            library.identity = try Connection.identity(from: Data(contentsOf: url), password: password)
+            library.identity = try SharingIdentity(data: Data(contentsOf: url), password: password)
             clear()
         } catch {
             self.error = error.localizedDescription
@@ -123,17 +133,11 @@ struct ConnectionSheet: View {
             do {
                 let result = try await LocalCertificate.create(address: address, password: password)
                 guard library.selectedAddress == address else { throw URLError(.networkConnectionLost) }
-                let identity = try Connection.identity(from: result.identity, password: password)
-                let profile = try HeadsetProfile(certificate: result.certificate)
-                let directory = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
-                try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false,
-                                                        attributes: [.posixPermissions: 0o700])
-                let url = directory.appending(path: "StereoPort.mobileconfig")
-                try profile.data.write(to: url, options: .atomic)
+                let identity = try SharingIdentity(data: result.identity, password: password,
+                                                   certificate: result.certificate)
                 try result.identity.write(to: destination, options: .atomic)
                 try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: destination.path)
                 library.identity = identity
-                library.profile = (url, profile.fingerprint)
                 clear()
             } catch { self.error = error.localizedDescription }
         }

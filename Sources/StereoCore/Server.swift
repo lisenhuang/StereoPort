@@ -3,6 +3,111 @@ import Network
 import Security
 import Synchronization
 
+/// One rotating link path, reachable over either HTTP or HTTPS.
+public final class SharingService: Sendable {
+    private struct Session: Sendable {
+        let id = UUID()
+        let http = MediaServer()
+        let https = MediaServer()
+        var starting = true
+        var pending: (items: [MediaItem], catalog: Data)?
+
+        func retire() {
+            http.retire()
+            https.retire()
+        }
+
+        func update(items: [MediaItem], catalog: Data) {
+            http.update(items: items, catalog: catalog)
+            https.update(items: items, catalog: catalog)
+        }
+    }
+
+    private struct StartupError: LocalizedError {
+        let port: UInt16
+        let underlying: any Error
+        var errorDescription: String? {
+            "Couldn’t start sharing on port \(port). \(underlying.localizedDescription)"
+        }
+    }
+
+    private let session = Mutex<Session?>(nil)
+    private let httpPort: UInt16
+    private let httpsPort: UInt16
+
+    public convenience init() { self.init(httpPort: 80, httpsPort: 443) }
+
+    init(httpPort: UInt16, httpsPort: UInt16) {
+        self.httpPort = httpPort
+        self.httpsPort = httpsPort
+    }
+
+    public var isServing: Bool {
+        session.withLock { current in
+            guard let current, !current.starting else { return false }
+            return current.http.isServing && current.https.isServing
+        }
+    }
+
+    public nonisolated(nonsending) func start(
+        address: String, identity: sec_identity_t, webRoot: URL, items: [MediaItem], catalog: Data
+    ) async throws -> (http: URL, https: URL) {
+        try Task.checkCancellation()
+        let next = Session()
+        session.withLock {
+            $0?.retire()
+            $0 = next
+        }
+        var port = httpPort
+        do {
+            let http = try await next.http.start(address: address, port: port, identity: nil, webRoot: webRoot,
+                                                 items: items, catalog: catalog, sessionID: next.id)
+            try Task.checkCancellation()
+            port = httpsPort
+            let https = try await next.https.start(address: address, port: port, identity: identity, webRoot: webRoot,
+                                                   items: items, catalog: catalog, sessionID: next.id)
+            try Task.checkCancellation()
+            try session.withLock { current in
+                guard current?.id == next.id else { throw CancellationError() }
+                if !next.http.isServing { port = httpPort; throw URLError(.networkConnectionLost) }
+                guard next.https.isServing else { throw URLError(.networkConnectionLost) }
+                if let pending = current?.pending {
+                    next.update(items: pending.items, catalog: pending.catalog)
+                    current?.pending = nil
+                }
+                current?.starting = false
+            }
+            return (http, https)
+        } catch {
+            let replaced = session.withLock { current in
+                guard current?.id == next.id else { return true }
+                current?.retire()
+                current = nil
+                return false
+            }
+            if replaced || error is CancellationError || Task.isCancelled { throw CancellationError() }
+            throw StartupError(port: port, underlying: error)
+        }
+    }
+
+    public func update(items: [MediaItem], catalog: Data) {
+        session.withLock {
+            if $0?.starting == true {
+                $0?.pending = (items, catalog)
+            } else {
+                $0?.update(items: items, catalog: catalog)
+            }
+        }
+    }
+
+    public func stop() {
+        session.withLock {
+            $0?.retire()
+            $0 = nil
+        }
+    }
+}
+
 /// All listener state and the registry of in-flight requests live on `queue`.
 /// Individual connections perform disk and network I/O on their own queues.
 public final class MediaServer: @unchecked Sendable {
@@ -12,6 +117,7 @@ public final class MediaServer: @unchecked Sendable {
     private var routes: ServerRoutes?
     private var clients: [ObjectIdentifier: HTTPClient] = [:]
     private let serving = Mutex(false)
+    private var retired = false
 
     public init() {}
 
@@ -23,10 +129,10 @@ public final class MediaServer: @unchecked Sendable {
         startup?.resume(throwing: CancellationError())
     }
 
-    /// Port zero requests a system-assigned port. A new link is issued on every start.
+    /// Port zero requests a system-assigned port. Paired listeners share a session ID.
     public nonisolated(nonsending) func start(
         address: String, port: UInt16, identity: sec_identity_t?, webRoot: URL,
-        items: [MediaItem], catalog: Data
+        items: [MediaItem], catalog: Data, sessionID: UUID = UUID()
     ) async throws -> URL {
         guard let ip = IPv4Address(address), ip.isLoopback || Connection.isPrivateIPv4(address),
               let requested = NWEndpoint.Port(rawValue: port) else { throw URLError(.badURL) }
@@ -39,13 +145,22 @@ public final class MediaServer: @unchecked Sendable {
         let tcp = NWProtocolTCP.Options()
         tcp.connectionDropTime = 30
         let parameters = NWParameters(tls: tls, tcp: tcp)
-        parameters.requiredLocalEndpoint = .hostPort(host: .ipv4(ip), port: requested)
         parameters.allowLocalEndpointReuse = true
-        let next = try NWListener(using: parameters)
+        let next: NWListener
+        if (1..<1024).contains(port) {
+            // macOS allows unprivileged low ports on a wildcard socket. Check the exact
+            // destination of every connection before accepting it, including local traffic.
+            (parameters.defaultProtocolStack.internetProtocol as? NWProtocolIP.Options)?.version = .v4
+            next = try NWListener(using: parameters, on: requested)
+        } else {
+            parameters.requiredLocalEndpoint = .hostPort(host: .ipv4(ip), port: requested)
+            next = try NWListener(using: parameters)
+        }
         let scheme = tls == nil ? "http" : "https"
-        let prefix = "/" + UUID().uuidString.replacingOccurrences(of: "-", with: "").lowercased() + "/"
+        let prefix = "/" + sessionID.uuidString.replacingOccurrences(of: "-", with: "").lowercased() + "/"
         return try await withCheckedThrowingContinuation { continuation in
             queue.async { [self, next] in
+                guard !retired else { return continuation.resume(throwing: CancellationError()) }
                 shutDown()
                 listener = next
                 startup = continuation
@@ -54,14 +169,15 @@ public final class MediaServer: @unchecked Sendable {
                                       items: items, catalog: catalog)
                 next.newConnectionHandler = { [weak self, weak next] connection in
                     guard let self, let next, next === self.listener else { return connection.cancel() }
-                    self.accept(connection)
+                    self.accept(connection, destination: ip)
                 }
                 next.stateUpdateHandler = { [weak self, weak next] state in
                     guard let self, let next, next === self.listener else { return }
                     switch state {
                     case .ready:
-                        guard let bound = next.port,
-                              let url = URL(string: "\(scheme)://\(address):\(bound.rawValue)\(prefix)") else {
+                        guard let bound = next.port else { return self.shutDown(error: URLError(.badURL)) }
+                        let suffix = bound.rawValue == (scheme == "https" ? 443 : 80) ? "" : ":\(bound.rawValue)"
+                        guard let url = URL(string: "\(scheme)://\(address)\(suffix)\(prefix)") else {
                             return self.shutDown(error: URLError(.badURL))
                         }
                         self.serving.withLock { $0 = true }
@@ -90,6 +206,15 @@ public final class MediaServer: @unchecked Sendable {
         queue.async { [self] in shutDown() }
     }
 
+    /// Session-scoped instances must not reopen if a concurrent stop won the race
+    /// before start() submitted its work to this queue.
+    fileprivate func retire() {
+        queue.async { [self] in
+            retired = true
+            shutDown()
+        }
+    }
+
     private func shutDown(error: any Error = CancellationError()) {
         serving.withLock { $0 = false }
         startup?.resume(throwing: error)
@@ -105,9 +230,11 @@ public final class MediaServer: @unchecked Sendable {
         clients.removeAll()
     }
 
-    private func accept(_ connection: NWConnection) {
+    private func accept(_ connection: NWConnection, destination: IPv4Address) {
         // A peer's display string can contain a scope (e.g. "%en0").
         guard let routes, clients.count < 64,
+              case let .hostPort(.ipv4(local), _)? = connection.currentPath?.localEndpoint,
+              local.rawValue == destination.rawValue,
               case let .hostPort(.ipv4(peer), _) = connection.endpoint,
               peer.isLoopback || Connection.isPrivateIPv4(peer.rawValue.map(String.init).joined(separator: "."))
         else { return connection.cancel() }

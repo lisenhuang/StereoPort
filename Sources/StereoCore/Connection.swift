@@ -1,11 +1,19 @@
 import CertificateImport
+import CryptoKit
 import Foundation
 import Security
 import Darwin
+import SystemConfiguration
 
 public enum Connection {
-    /// Deliberately omit VPN, peer-to-peer, public and virtual interfaces.
+    /// An en* name alone can also be Ethernet or a virtual adapter.
     public static func addresses() -> [String] {
+        let interfaces = SCNetworkInterfaceCopyAll() as? [SCNetworkInterface] ?? []
+        let wifi = Set(interfaces.compactMap { device -> String? in
+            guard let type = SCNetworkInterfaceGetInterfaceType(device),
+                  type as String == kSCNetworkInterfaceTypeIEEE80211 as String else { return nil }
+            return SCNetworkInterfaceGetBSDName(device) as String?
+        })
         var list: UnsafeMutablePointer<ifaddrs>?
         guard getifaddrs(&list) == 0, let first = list else { return [] }
         defer { freeifaddrs(list) }
@@ -14,7 +22,7 @@ public enum Connection {
             let entry = pointer.pointee
             guard let addr = entry.ifa_addr, addr.pointee.sa_family == AF_INET,
                   entry.ifa_flags & UInt32(IFF_UP | IFF_RUNNING) == UInt32(IFF_UP | IFF_RUNNING),
-                  String(cString: entry.ifa_name).hasPrefix("en") else { continue }
+                  wifi.contains(String(cString: entry.ifa_name)) else { continue }
             var host = [CChar](repeating: 0, count: Int(NI_MAXHOST))
             guard getnameinfo(addr, socklen_t(addr.pointee.sa_len), &host, socklen_t(host.count),
                               nil, 0, NI_NUMERICHOST) == 0 else { continue }
@@ -22,6 +30,15 @@ public enum Connection {
             if isPrivateIPv4(address) { result.insert(address) }
         }
         return result.sorted()
+    }
+
+    /// Browsers display the site (leaf) certificate, not the profile's root.
+    public static func serverFingerprint(_ local: sec_identity_t) throws -> String {
+        guard let identity = sec_identity_copy_ref(local)?.takeRetainedValue() else { throw ImportError() }
+        var leaf: SecCertificate?
+        guard SecIdentityCopyCertificate(identity, &leaf) == errSecSuccess, let leaf else { throw ImportError() }
+        return SHA256.hash(data: SecCertificateCopyData(leaf) as Data)
+            .map { String(format: "%02X", $0) }.joined(separator: ":")
     }
 
     static func isPrivateIPv4(_ address: String) -> Bool {

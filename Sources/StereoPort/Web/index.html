@@ -1,0 +1,77 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#0c1018">
+  <meta name="referrer" content="no-referrer">
+  <title>StereoPort</title>
+  <link rel="icon" href="mark.svg">
+  <link rel="stylesheet" href="library.css">
+  <link rel="stylesheet" href="player.css">
+  <script type="module" src="library.js"></script>
+</head>
+<body>
+  <div class="library">
+    <header>
+      <div class="brand"><img src="mark.svg" alt="">StereoPort</div>
+      <nav aria-label="Library views">
+        <button id="home" aria-pressed="true"><span data-icon="grid"></span>Library</button>
+        <button id="saved" aria-pressed="false"><span data-icon="heart"></span>Favorites</button>
+      </nav>
+      <div class="actions">
+        <button id="status" title="Refresh from Mac" aria-label="Refresh from Mac"><i></i><span>Connecting</span></button>
+        <button class="circle" id="find" aria-label="Search library" aria-expanded="false" data-icon="search"></button>
+      </div>
+    </header>
+    <main>
+      <div id="search" hidden>
+        <span data-icon="search"></span>
+        <input id="query" type="search" placeholder="Search titles or folders" aria-label="Search titles or folders" autocomplete="off">
+        <button id="close" class="circle" aria-label="Close search" data-icon="x"></button>
+      </div>
+      <section id="feature" aria-label="Highlights" hidden>
+        <img id="cover" alt="">
+        <div class="shade"></div>
+        <div class="story">
+          <span id="eyebrow"></span>
+          <h1></h1>
+          <div class="meta"></div>
+          <div class="hero-actions">
+            <button id="play"></button>
+            <button class="circle heart" id="like" data-icon="heart"></button>
+          </div>
+        </div>
+        <div class="carousel">
+          <div id="steps" aria-hidden="true"></div>
+          <button id="prev" class="circle" aria-label="Previous highlight" data-icon="left"></button>
+          <button id="next" class="circle" aria-label="Next highlight" data-icon="right"></button>
+        </div>
+      </section>
+      <div class="browse" hidden>
+        <h2>All media</h2><span id="count"></span>
+        <div id="tabs" role="group" aria-label="Filter by media type">
+          <button data-kind="all" aria-pressed="true">All</button>
+          <button data-kind="video" aria-pressed="false">Videos</button>
+          <button data-kind="image" aria-pressed="false">Photos</button>
+        </div>
+        <button id="filters" aria-label="Filters and sorting" aria-expanded="false" data-icon="filters" class="circle"></button>
+      </div>
+      <div id="options" hidden>
+        <label>Format<select id="type">
+          <option value="all">All formats</option><option value="mono">2D only</option><option value="stereo">3D only</option>
+          <option value="flat">Flat</option><option value="vr180">VR180</option><option value="vr360">360°</option>
+        </select></label>
+        <label>Folder<select id="folder"><option value="all">All folders</option></select></label>
+        <label>Sort by<select id="order"><option value="new">Newest</option><option value="title">Title</option>
+          <option value="old">Oldest</option><option value="duration">Duration</option></select></label>
+        <button id="reset">Reset</button>
+      </div>
+      <p id="notice" role="status">Connecting to your Mac…</p>
+      <div id="grid"></div>
+      <button id="more" hidden>Load more</button>
+    </main>
+    <noscript>Enable JavaScript to browse this library.</noscript>
+  </div>
+</body>
+</html>
